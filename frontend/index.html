@@ -1,0 +1,214 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Mwamba Escrow</title>
+<link rel="preconnect" href="https://fonts.googleapis.com"><link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+<link href="https://fonts.googleapis.com/css2?family=Bricolage+Grotesque:wght@500;700;800&family=Instrument+Sans:wght@400;600&display=swap" rel="stylesheet">
+<style>
+:root{--bg:#0b1d26;--glass:rgba(14,38,48,.72);--line:rgba(226,184,96,.28);--txt:#e9efe9;--dim:#93a9ad;--ochre:#e2b860;--ok:#58c08a;--bad:#e4604f}
+*{box-sizing:border-box;margin:0}html,body{height:100%;overflow:hidden;background:var(--bg);color:var(--txt);font:15px/1.5 "Instrument Sans",system-ui,sans-serif}
+canvas{position:fixed;inset:0;width:100%;height:100%;display:block}
+.brand{position:fixed;top:1.2rem;left:1.6rem;z-index:2;pointer-events:none}
+.brand h1{font:800 clamp(2rem,4.5vw,3.6rem)/.95 "Bricolage Grotesque",sans-serif;letter-spacing:-.03em}
+.brand p{color:var(--dim);max-width:30ch;margin-top:.4rem}
+nav{position:fixed;top:1.2rem;right:1.4rem;z-index:3;display:flex;gap:.3rem;background:var(--glass);backdrop-filter:blur(14px);padding:.3rem;border-radius:99px;border:1px solid var(--line)}
+nav button{background:none;border:0;color:var(--dim);padding:.5rem 1rem;border-radius:99px;cursor:pointer;font:600 .9rem "Instrument Sans";transition:.35s}
+nav button[aria-selected=true]{background:var(--ochre);color:#1a1405}
+nav button:focus-visible,.panel button:focus-visible,input:focus-visible,textarea:focus-visible{outline:2px solid var(--ochre);outline-offset:2px}
+.panel{position:fixed;z-index:2;left:1.4rem;bottom:1.4rem;width:min(430px,calc(100vw - 2.8rem));max-height:58vh;overflow:auto;background:var(--glass);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:18px;padding:1.1rem;transition:opacity .45s,transform .45s cubic-bezier(.2,.8,.2,1)}
+.panel.swap{opacity:0;transform:translateY(18px)}
+.panel h2{font:700 1.25rem "Bricolage Grotesque";margin-bottom:.2rem}.panel .hint{color:var(--dim);font-size:.85rem;margin-bottom:.7rem}
+.grid{display:grid;grid-template-columns:1fr 1fr;gap:.45rem;margin-bottom:.6rem}.grid .wide{grid-column:1/-1}
+label{display:grid;gap:.15rem;font-size:.75rem;color:var(--dim)}
+input,textarea{width:100%;background:rgba(0,0,0,.28);border:1px solid var(--line);color:var(--txt);padding:.5rem .6rem;border-radius:8px;font:inherit}
+.acts{display:flex;flex-wrap:wrap;gap:.4rem}.acts button{background:transparent;border:1px solid var(--ochre);color:var(--ochre);padding:.45rem .8rem;border-radius:99px;cursor:pointer;font:600 .85rem "Instrument Sans";transition:.25s}
+.acts button:hover{background:var(--ochre);color:#1a1405;transform:translateY(-2px)}.acts button.main{background:var(--ochre);color:#1a1405}
+.side{position:fixed;z-index:2;right:1.4rem;bottom:1.4rem;width:min(330px,calc(100vw - 2.8rem));background:var(--glass);backdrop-filter:blur(16px);border:1px solid var(--line);border-radius:18px;padding:1rem}
+.side h3{font:700 1rem "Bricolage Grotesque";margin-bottom:.4rem}#legend{display:flex;flex-wrap:wrap;gap:.3rem .8rem;font-size:.78rem;color:var(--dim);margin-top:.6rem}
+#legend i{display:inline-block;width:.7rem;height:.7rem;border-radius:3px;margin-right:.3rem;vertical-align:-1px}
+#info{font-size:.85rem;min-height:3.6em;white-space:pre-wrap}#toast{position:fixed;z-index:5;top:5.2rem;right:1.4rem;max-width:360px;padding:.7rem 1rem;border-radius:12px;background:var(--glass);backdrop-filter:blur(14px);border:1px solid var(--line);font-size:.85rem;opacity:0;transform:translateY(-8px);transition:.4s;pointer-events:none}
+#toast.on{opacity:1;transform:none}#toast.err{border-color:var(--bad)}#toast.ok{border-color:var(--ok)}
+.ai{white-space:pre-wrap;font-size:.85rem;margin-top:.6rem;color:var(--txt)}
+@media(max-width:820px){.side{display:none}.panel{max-height:52vh}.brand p{display:none}nav button{padding:.45rem .6rem;font-size:.8rem}}
+@media(prefers-reduced-motion:reduce){*{transition:none!important}}
+</style></head><body>
+<canvas id="gl" aria-label="3D view of the selected protocol"></canvas>
+<div class="brand"><h1>Mwamba<br>Escrow</h1><p>Money that moves only when the agreement says so.</p></div>
+<nav role="tablist" id="tabs"></nav>
+<div class="panel" id="panel" aria-live="polite"></div>
+<aside class="side"><h3>On-chain view</h3><div id="info">Connect your wallet, then load an agreement to see its milestones rise out of the rock. Click a slab to inspect it.</div><div id="legend"></div><details style="margin-top:.6rem"><summary style="cursor:pointer;color:var(--dim);font-size:.8rem">Network settings</summary><div class="grid" style="margin-top:.4rem"><label class="wide">RPC<input id="s-rpc"></label><label>Chain ID<input id="s-chain"></label><label>Namespace<input id="s-ns"></label></div></details></aside>
+<div id="toast" role="status"></div>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/three.js/r128/three.min.js"></script>
+<script>
+const $=i=>document.getElementById(i);
+const COL0=0;const S={me:null,rpc:'https://rpc.test12.testnet.gno.land',chain:'test12',ns:'mwamba',key:''};
+const COL={Created:0x6b8791,Funded:0x4a90b8,InProgress:0xe2b860,Submitted:0xffd36b,Disputed:0xe4604f,Resolved:0xb48ae0,Released:0x58c08a,Refunded:0x5aa9e6,PartiallyReleased:0xc4a0ff,Cancelled:0x444b50};
+$('legend').innerHTML=['Funded','InProgress','Submitted','Disputed','Released','Refunded'].map(k=>`<span><i style="background:#${COL[k].toString(16)}"></i>${k}</span>`).join('');
+const toast=(t,c)=>{const e=$('toast');e.textContent=t;e.className='on '+(c||'');clearTimeout(e._t);e._t=setTimeout(()=>e.className='',5200)};
+
+/* ---------- 3D worlds ---------- */
+const R=new THREE.WebGLRenderer({canvas:$('gl'),antialias:true});R.setPixelRatio(Math.min(devicePixelRatio,2));
+const SC=new THREE.Scene();SC.background=new THREE.Color(0x0b1d26);SC.fog=new THREE.Fog(0x0b1d26,13,36);
+const CAM=new THREE.PerspectiveCamera(48,1,.1,80);
+SC.add(new THREE.HemisphereLight(0xbfe3ff,0x1a2a22,.95));
+const sun=new THREE.DirectionalLight(0xffe2a8,1.6);sun.position.set(5,9,6);SC.add(sun);
+const rim=new THREE.PointLight(0x58c08a,1.2,30);rim.position.set(-6,3,-4);SC.add(rim);
+const floor=new THREE.Mesh(new THREE.CircleGeometry(14,64),new THREE.MeshStandardMaterial({color:0x10303a,roughness:.9}));floor.rotation.x=-Math.PI/2;floor.position.y=-1.2;SC.add(floor);
+const ring=new THREE.Mesh(new THREE.RingGeometry(7.8,7.9,96),new THREE.MeshBasicMaterial({color:0xe2b860,side:2,transparent:true,opacity:.4}));ring.rotation.x=-Math.PI/2;ring.position.y=-1.19;SC.add(ring);
+const dust=(()=>{const g=new THREE.BufferGeometry(),p=[];for(let i=0;i<450;i++)p.push((Math.random()-.5)*28,Math.random()*10-1,(Math.random()-.5)*28);g.setAttribute('position',new THREE.Float32BufferAttribute(p,3));const m=new THREE.Points(g,new THREE.PointsMaterial({color:0xe2b860,size:.04,transparent:true,opacity:.55}));SC.add(m);return m})();
+const M=(c,o)=>new THREE.MeshStandardMaterial(Object.assign({color:c,roughness:.6,metalness:.1},o||{}));
+const add=(g,geo,m,x,y,z,label)=>{const o=new THREE.Mesh(geo,m);o.position.set(x,y,z);if(label)o.userData.label=label;g.add(o);return o};
+const SKIN=[0xe8c39e,0xc68c5e,0x8d5a3a,0x5e3a22];
+function person(g,x,z,col,face,label,sk){const p=new THREE.Group();p.position.set(x,-.7,z);p.rotation.y=face||0;p.userData={label,bob:Math.random()*6};
+ add(p,new THREE.CylinderGeometry(.26,.4,1.05,14),M(col),0,.05,0);add(p,new THREE.SphereGeometry(.27,18,14),M(SKIN[sk%4]),0,.83,0);
+ add(p,new THREE.BoxGeometry(.2,.7,.2),M(col),.42,.05,0.05).rotation.z=.25;add(p,new THREE.BoxGeometry(.2,.7,.2),M(col),-.42,.05,.05).rotation.z=-.25;g.add(p);return p}
+const G={};const mk=k=>{const g=new THREE.Group();g.scale.setScalar(.001);g.visible=false;SC.add(g);G[k]=g;return g};
+// Vault: steel safe with a gold door, buyer and freelancer on opposite sides
+const V=mk('escrow');
+add(V,new THREE.BoxGeometry(3.4,3.2,2.2),M(0x53636a,{metalness:.85,roughness:.28}),0,.4,-2.4,'Steel safe: funds stay locked until the agreement says otherwise');
+const door=add(V,new THREE.CylinderGeometry(1,1,.18,40),M(0xe2b860,{metalness:.75,roughness:.24}),0,.4,-1.25);door.rotation.x=Math.PI/2;
+const wheel=add(V,new THREE.TorusGeometry(.5,.07,10,24),M(0x1a2a22,{metalness:.65}),0,.4,-1.12);
+add(V,new THREE.CylinderGeometry(.9,1,.3,24),M(0x30505a),0,-1.05,1.3,'Milestone pedestal: bars slide to the freelancer on release, or back to the buyer on refund');
+person(V,-4.3,1.2,0x4a90b8,.9,'Buyer: stands with a coin and approves each milestone',0);add(V,new THREE.SphereGeometry(.28,14,12),M(0xe2b860,{metalness:.7}),-3.5,.1,1.4,'Buyer’s coin');
+person(V,4.5,1.2,0x58c08a,-.9,'Freelancer: stands with a laptop and delivers milestones',2);add(V,new THREE.BoxGeometry(.8,.05,.55),M(0xcfd8d8),3.8,-.2,1.3,'Freelancer’s laptop');
+const slabM=[];for(let i=0;i<12;i++){const m=add(V,new THREE.BoxGeometry(1,1,1),M(0x6b8791),0,-1,1.3);m.userData={tp:new THREE.Vector3(),ts:new THREE.Vector3(1.6,.5,1),tc:new THREE.Color(0x6b8791),label:''};m.visible=false;slabM.push(m)}
+// Court: wooden bench, three purple judges, scales, and the two parties
+const C=mk('dispute');
+add(C,new THREE.BoxGeometry(9,1.3,1.2),M(0x4b3a2c),0,-.55,-3.2,'The bench: three arbitrators, never the parties, each votes once');
+[[-2.6,0],[0,1],[2.6,2]].forEach(([x,s],k)=>{const j=person(C,x,-4.2,0x6a4aa8,0,`Arbitrator ${k+1}: staked, conflict-free, votes once`,s);j.scale.setScalar(1.15)});
+add(C,new THREE.CylinderGeometry(.12,.2,3.4,12),M(0xe2b860,{metalness:.6}),0,.5,.3);
+const beam=new THREE.Group();beam.position.set(0,2.2,.3);C.add(beam);add(beam,new THREE.BoxGeometry(3.6,.12,.12),M(0xe2b860,{metalness:.6}),0,0,0,'Scales: Release, Refund or Split');
+const panL=add(beam,new THREE.CylinderGeometry(.7,.55,.12,20),M(0xcfd8d8,{metalness:.5}),-1.8,-.9,0,'Buyer’s side'),panR=add(beam,new THREE.CylinderGeometry(.7,.55,.12,20),M(0xcfd8d8,{metalness:.5}),1.8,-.9,0,'Freelancer’s side');
+add(panL,new THREE.BoxGeometry(.9,.4,.7),M(COL.Disputed),0,.3,0,'Disputed milestone: funds locked until verdict');
+person(C,-4,2.6,0x4a90b8,.6,'Buyer',1);person(C,4,2.6,0x58c08a,-.6,'Freelancer',3);
+// Circle: members turn green as contributions arrive and fill the pot
+const O=mk('chama'),circ=new THREE.Group();O.add(circ);const folks=[];
+add(O,new THREE.CylinderGeometry(1.1,.9,.9,24),M(0x7a4b2a),0,-.7,0,'The group pot: contributions in, withdrawals only by member vote');
+add(O,new THREE.TorusGeometry(1.1,.08,8,28),M(0xe2b860,{metalness:.6}),0,-.25,0).rotation.x=Math.PI/2;
+const coins=[];for(let i=0;i<12;i++){const c=add(O,new THREE.CylinderGeometry(.22,.22,.06,14),M(0xf0c850,{metalness:.8,roughness:.25}),(Math.random()-.5)*1.2,-.1+i*.05,(Math.random()-.5)*1.2);coins.push(c)}
+for(let i=0;i<9;i++){const a=i/9*Math.PI*2;const p=person(circ,Math.cos(a)*3.8,Math.sin(a)*3.8,0x6b8791,-a-Math.PI/2,`Member ${i+1}`,i);folks.push(p)}
+// Bazaar: stalls, vendors, shoppers
+const B=mk('market'),walk=[];
+[[-4.2,0xe4604f],[0,0xe2b860],[4.2,0x4a90b8]].forEach(([x,c],k)=>{add(B,new THREE.BoxGeometry(2.8,.18,1.4),M(0x6a4b2e),x,-.35,-1.4,'Stall: a job listing protected by escrow');
+ [-1.2,1.2].forEach(dx=>add(B,new THREE.CylinderGeometry(.06,.06,2.4,8),M(0x4b3a2c),x+dx,.4,-2));
+ const can=add(B,new THREE.BoxGeometry(3.2,.12,1.9),M(c),x,1.6,-1.7);can.rotation.x=.3;
+ add(B,new THREE.BoxGeometry(.7,.45,.5),M(k==1?0xe2b860:0x58c08a),x-.7,-.1,-1.4,'Job crate: pay held by the vault');add(B,new THREE.BoxGeometry(.5,.35,.5),M(0xcfd8d8),x+.7,-.15,-1.4);
+ person(B,x,-2.6,[0x58c08a,0xb48ae0,0xe4604f][k],0,'Freelancer vendor: reputation grows only from vault-verified jobs',k)});
+for(let i=0;i<3;i++)walk.push(person(B,-3+i*3,2,[0x4a90b8,0xe2b860,0x93a9ad][i],Math.PI,'Client browsing jobs',i+1));
+// Advisor: glowing orb on a pedestal
+const D=mk('ai');
+add(D,new THREE.CylinderGeometry(1,1.3,.5,24),M(0x30505a),0,-.95,0);
+const orb=add(D,new THREE.IcosahedronGeometry(1.1,1),M(0xe2b860,{emissive:0x7a5a10,metalness:.3,roughness:.2}),0,.6,0,'Claude: reads the live agreement and advises. Humans still vote.');
+const r1=add(D,new THREE.TorusGeometry(1.7,.03,8,60),M(0x58c08a,{emissive:0x58c08a}),0,.6,0),r2=add(D,new THREE.TorusGeometry(2.1,.03,8,60),M(0x4a90b8,{emissive:0x4a90b8}),0,.6,0);
+person(D,3.8,2.2,0x4a90b8,-.7,'Arbitrator asking for a second opinion',1);person(D,-3.8,2.2,0xb48ae0,.7,'Party reading the analysis',2);
+for(let i=0;i<8;i++){const a=add(D,new THREE.BoxGeometry(.25,.25,.25),M(0xcfd8d8),0,0,0);a.userData.orbit=i}
+let mode='escrow',slabs=[{t:'Milestone 1',s:'Created'},{t:'Milestone 2',s:'Created'},{t:'Milestone 3',s:'Created'},{t:'Milestone 4',s:'Created'}],chamaFill=0,tilt=0;
+const CAMS={escrow:[0,2.4,10.5],dispute:[0,3.2,11],chama:[0,7.5,9.5],market:[0,3.4,9.5],ai:[0,2.6,9.5]};
+let camT=new THREE.Vector3(...CAMS.escrow),look=new THREE.Vector3(0,.4,0),mx=0,my=0,drag=0;
+function layout(){let h=0,r=0,f=0;slabM.forEach((m,i)=>{const s=slabs[i];m.visible=!!s;if(!s)return;const d=m.userData,rel=['Released','PartiallyReleased'].includes(s.s),ref=s.s==='Refunded';
+ d.tp.set(rel?3.4:ref?-3.4:0,-.7+(rel?r++:ref?f++:h++)*.55,rel||ref?1.4:1.3);d.tc.setHex(COL[s.s]||COL.Created);d.label=`${s.t}\n${s.s}`});
+ folks.forEach((p,i)=>p.children[0].material.color.setHex(i<chamaFill?0x58c08a:0x6b8791));coins.forEach((c,i)=>c.visible=i<2+chamaFill)}
+const RC=new THREE.Raycaster(),PT=new THREE.Vector2();
+$('gl').addEventListener('pointermove',e=>{mx=e.clientX/innerWidth-.5;my=e.clientY/innerHeight-.5;if(e.buttons)drag+=e.movementX*.004});
+$('gl').addEventListener('click',e=>{PT.set(e.clientX/innerWidth*2-1,-(e.clientY/innerHeight)*2+1);RC.setFromCamera(PT,CAM);
+ const h=RC.intersectObjects(G[mode].children,true).find(x=>{let o=x.object;while(o&&!o.userData.label)o=o.parent;return o});
+ if(h){let o=h.object;while(!o.userData.label)o=o.parent;$('info').textContent=o.userData.label;o.scale.multiplyScalar(1.1)}});
+function resize(){R.setSize(innerWidth,innerHeight,false);CAM.aspect=innerWidth/innerHeight;CAM.updateProjectionMatrix()}addEventListener('resize',resize);resize();
+const clock=new THREE.Clock();
+(function loop(){requestAnimationFrame(loop);const t=clock.getElapsedTime();
+ Object.entries(G).forEach(([k,g])=>{const s=k===mode?1:.001;g.scale.x+=(s-g.scale.x)*.08;g.scale.setScalar(g.scale.x);g.visible=g.scale.x>.02;g.rotation.y+=((k===mode?0:.8)-g.rotation.y)*.06});
+ slabM.forEach((m,i)=>{const d=m.userData;m.position.lerp(d.tp,.08);m.scale.lerp(d.ts,.1);m.material.color.lerp(d.tc,.08);
+  if(slabs[i]&&slabs[i].s==='Submitted')m.material.emissive.setHex(0x4a3510).multiplyScalar(.6+.4*Math.sin(t*4));else m.material.emissive.setHex(0)});
+ wheel.rotation.z=t*.3;circ.rotation.y=t*.12;beam.rotation.z+=(tilt-beam.rotation.z)*.05;panL.position.y=-.9-beam.rotation.z*0;
+ orb.rotation.y=t*.5;orb.rotation.x=t*.3;r1.rotation.x=t*.6;r2.rotation.y=t*.5;orb.scale.setScalar(1+Math.sin(t*2)*.05);
+ D.children.forEach(c=>{if(c.userData.orbit!==undefined){const a=t*.7+c.userData.orbit*.8;c.position.set(Math.cos(a)*2.6,.6+Math.sin(a*1.3)*.8,Math.sin(a)*2.6);c.rotation.x=a}});
+ Object.values(G).forEach(g=>g.traverse(o=>{if(o.userData.bob!==undefined)o.position.y=-.7+Math.sin(t*1.6+o.userData.bob)*.04}));
+ walk.forEach((p,i)=>p.position.x=-3+i*3+Math.sin(t*.5+i*2)*1.2);
+ const cp=camT.clone();cp.applyAxisAngle(new THREE.Vector3(0,1,0),drag+mx*.3);cp.y+=-my*1.2;CAM.position.lerp(cp,.045);CAM.lookAt(look);
+ dust.rotation.y=t*.02;ring.rotation.z=t*.05;R.render(SC,CAM)})();
+
+/* ---------- Actions ---------- */
+const F={freelancer:['Freelancer address','g1…'],title:['Title',''],milestones:['Milestones','Design|Build|Launch'],amounts:['Amounts (ugnot)','100000,300000,600000'],days:['Days','30'],ref:['Ref (optional)','market:1'],
+ escrow:['Agreement #',''],idx:['Milestone #','0'],evidence:['Evidence link or hash',''],total:['Total to fund (ugnot)',''],reason:['Reason',''],did:['Dispute #',''],dec:['Decision 1 release, 2 refund, 3 split','1'],bps:['Buyer share (0–10000)','5000'],
+ gname:['Group name',''],goal:['Goal (ugnot)',''],gmin:['Min contribution',''],gmax:['Max contribution',''],gq:['Quorum %','60'],gid:['Group #',''],amt:['Contribute (ugnot)',''],pid:['Proposal #','0'],to:['Payee address',''],pamt:['Withdrawal (ugnot)',''],
+ pname:['Your name',''],skills:['Skills',''],jtitle:['Job title',''],jdesc:['Description',''],budget:['Budget (ugnot)',''],jid:['Job #',''],fl2:['Freelancer address','']};
+const n=v=>String(+v||0);
+const A=(r,f,fields,args,send,label,main)=>({r,f,fields,args,send,label:label||f,main});
+const TABS={
+ escrow:{t:'Escrow',h:'Lock the payment, release by milestone',acts:[
+  A('vault','CreateAgreement',['freelancer','title','milestones','amounts','days','ref'],v=>[v.freelancer,v.title,v.milestones,v.amounts,n(v.days),v.ref||''],0,'Create',1),
+  A('vault','Fund',['escrow','total'],v=>[n(v.escrow)],v=>v.total,'Fund'),
+  A('vault','StartMilestone',['escrow','idx'],v=>[n(v.escrow),n(v.idx)],0,'Start'),
+  A('vault','SubmitMilestone',['escrow','idx','evidence'],v=>[n(v.escrow),n(v.idx),v.evidence],0,'Submit'),
+  A('vault','ApproveMilestone',['escrow','idx'],v=>[n(v.escrow),n(v.idx)],0,'Approve & release'),
+  A('vault','AutoRelease',['escrow','idx'],v=>[n(v.escrow),n(v.idx)],0,'Auto-release'),
+  A('vault','TimeoutRefund',['escrow'],v=>[n(v.escrow)],0,'Timeout refund')],load:1},
+ dispute:{t:'Dispute',h:'Three arbitrators decide',acts:[
+  A('arbiter','OpenDispute',['escrow','idx','reason'],v=>[n(v.escrow),n(v.idx),v.reason],0,'Open dispute',1),
+  A('arbiter','RegisterArbitrator',[],()=>[],()=>'1000000','Join as arbitrator (1 GNOT)'),
+  A('arbiter','Vote',['did','dec','bps'],v=>[n(v.did),n(v.dec),n(v.bps)],0,'Vote'),
+  A('arbiter','Finalize',['did'],v=>[n(v.did)],0,'Finalise')],render:'arbiter'},
+ chama:{t:'Chama',h:'Save together, spend by vote',acts:[
+  A('chama','CreateGroup',['gname','goal','gmin','gmax','gq'],v=>[v.gname,n(v.goal),n(v.gmin),n(v.gmax),n(v.gq)],0,'Create group',1),
+  A('chama','Contribute',['gid','amt'],v=>[n(v.gid)],v=>v.amt,'Contribute'),
+  A('chama','Propose',['gid','to','pamt'],v=>[n(v.gid),v.to,n(v.pamt),'Group withdrawal','7'],0,'Propose withdrawal'),
+  A('chama','Vote',['gid','pid'],v=>[n(v.gid),n(v.pid),'true'],0,'Vote yes'),
+  A('chama','Execute',['gid','pid'],v=>[n(v.gid),n(v.pid)],0,'Execute')],render:'chama'},
+ market:{t:'Market',h:'Hire with protected pay',acts:[
+  A('market','SetProfile',['pname','skills'],v=>[v.pname,v.skills],0,'Save profile'),
+  A('market','PostJob',['jtitle','jdesc','budget'],v=>[v.jtitle,v.jdesc,n(v.budget)],0,'Post job',1),
+  A('market','Propose',['jid'],v=>[n(v.jid)],0,'Propose'),
+  A('market','Award',['jid','fl2'],v=>[n(v.jid),v.fl2],0,'Award'),
+  A('market','LinkEscrow',['jid','escrow'],v=>[n(v.jid),n(v.escrow)],0,'Link escrow'),
+  A('market','Complete',['jid'],v=>[n(v.jid)],0,'Complete')],render:'market'},
+ ai:{t:'Advisor',h:'Second opinion from Claude',ai:1}};
+let cur='escrow';
+const tabs=$('tabs');
+Object.entries(TABS).forEach(([k,v])=>{const b=document.createElement('button');b.textContent=v.t;b.role='tab';b.id='t-'+k;b.onclick=()=>show(k);tabs.append(b)});
+tabs.insertAdjacentHTML('beforeend','<button id="conn" style="color:var(--ochre)">Connect Adena</button>');
+function show(k){const p=$('panel');p.classList.add('swap');cur=k;mode=k;
+ document.querySelectorAll('#tabs [role=tab]').forEach(b=>b.setAttribute('aria-selected',b.id==='t-'+k));
+ camT.set(...CAMS[k]);drag=0;
+ setTimeout(()=>{build(k);layout();p.classList.remove('swap')},260)}
+function field(id){const[l,ph]=F[id];return `<label class="${['title','reason','evidence','jdesc','milestones'].includes(id)?'wide':''}">${l}<input id="f-${id}" placeholder="${ph}" value="${ph&&/^\d+$/.test(ph)?ph:''}"></label>`}
+function build(k){const T=TABS[k],p=$('panel');
+ if(T.ai){p.innerHTML=`<h2>${T.h}</h2><p class="hint">Claude reads the live agreement and suggests a verdict. Advisory only: a human arbitrator still signs the vote. Your key stays in this tab's memory.</p>
+ <div class="grid"><label class="wide">Anthropic API key<input id="key" type="password" placeholder="sk-ant-…"></label><label>Agreement #<input id="f-escrow"></label><label class="wide">Extra context (chat logs, brief)<textarea id="ctx" rows="3"></textarea></label></div>
+ <div class="acts"><button class="main" id="ask">Ask Claude</button></div><div class="ai" id="aiout"></div>
+ <p class="hint" style="margin-top:.7rem">Also available as an MCP server (<code>/mcp</code>) so Claude Desktop and Claude Code can use the same live tools.</p>`;
+  $('ask').onclick=askAI;return}
+ const ids=[...new Set(T.acts.flatMap(a=>a.fields))];
+ p.innerHTML=`<h2>${T.h}</h2><p class="hint">Every button is one signed on-chain call.</p><div class="grid">${ids.map(field).join('')}</div><div class="acts">${T.acts.map((a,i)=>`<button data-i="${i}" class="${a.main?'main':''}">${a.label}</button>`).join('')}${T.load?'<button id="load">Load agreement</button>':''}${T.render?'<button id="load">Refresh state</button>':''}</div>`;
+ p.querySelectorAll('[data-i]').forEach(b=>b.onclick=()=>send(T.acts[b.dataset.i]));
+ if($('load'))$('load').onclick=()=>T.load?loadAgreement():loadRealm(T.render)}
+const vals=()=>Object.fromEntries([...document.querySelectorAll('[id^=f-]')].map(e=>[e.id.slice(2),e.value.trim()]));
+async function send(a){try{if(!S.me)throw Error('Connect Adena first');const v=vals();const s=a.send?a.send(v):'';
+ toast('Approve in your wallet…');
+ const res=await adena.DoContract({messages:[{type:'/vm.m_call',value:{caller:S.me,send:s?s+'ugnot':'',pkg_path:`gno.land/r/${S.ns}/${a.r}`,func:a.f,args:a.args(v)}}],gasFee:1000000,gasWanted:30000000});
+ if(res.status==='failure')throw Error(res.message||'Transaction failed');toast(`${a.label} confirmed. ${res.data?.hash?'Tx '+res.data.hash.slice(0,12)+'…':''}`,'ok');
+ if(a.f==='Vote'&&a.r==='arbiter')tilt=v.dec==='1'?-.28:v.dec==='2'?.28:0;
+ if(cur==='escrow'&&v.escrow)setTimeout(loadAgreement,2500)}catch(e){toast(`${a.label} failed: ${e.message}`,'err')}}
+async function q(path,data){const r=await fetch(S.rpc,{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({jsonrpc:'2.0',id:1,method:'abci_query',params:{path,data:btoa(data)}})});
+ const j=await r.json();return atob(j.result.response.ResponseBase.Data||'')}
+async function loadAgreement(){try{const id=n(vals().escrow);const md=await q('vm/qrender',`gno.land/r/${S.ns}/vault:${id}`);
+ const ms=[...md.matchAll(/\*\*(\d+)\. (.+?)\*\* (\d+) ugnot: (\w+)/g)].map(m=>({t:m[2]+' · '+m[3]+' ugnot',s:m[4]}));
+ if(!ms.length)throw Error('Agreement not found');slabs=ms;layout();$('info').textContent=md.replace(/[#*]/g,'').slice(0,420);toast('Agreement loaded','ok')}catch(e){toast('Read failed: '+e.message,'err')}}
+async function loadRealm(r){try{const md=await q('vm/qrender',`gno.land/r/${S.ns}/${r}:`);$('info').textContent=md.replace(/[#*]/g,'').slice(0,500);
+ if(r==='chama'){chamaFill=Math.min(9,(md.match(/\/\d+ ugnot/g)||[]).length*3);layout()}toast('State refreshed','ok')}catch(e){toast('Read failed: '+e.message,'err')}}
+async function askAI(){const out=$('aiout');try{const key=$('key').value.trim();if(!key)throw Error('Add your API key');out.textContent='Reading the chain and thinking…';
+ const md=await q('vm/qrender',`gno.land/r/${S.ns}/vault:${n(vals().escrow)}`);
+ const r=await fetch('https://api.anthropic.com/v1/messages',{method:'POST',headers:{'content-type':'application/json','x-api-key':key,'anthropic-version':'2023-06-01','anthropic-dangerous-direct-browser-access':'true'},
+  body:JSON.stringify({model:'claude-sonnet-4-6',max_tokens:700,messages:[{role:'user',content:`You are a neutral escrow arbitration advisor. Live on-chain agreement:\n${md}\n\nExtra context:\n${$('ctx').value}\n\nGive: (1) what was promised, (2) evidence status, (3) strongest case for each side, (4) recommendation Release, Refund or Split with buyer share in basis points, (5) your uncertainty. Be concise.`}]})});
+ const j=await r.json();if(j.error)throw Error(j.error.message);out.textContent=j.content.map(c=>c.text||'').join('')}catch(e){out.textContent='';toast(e.message,'err')}}
+const waitAdena=async(ms=4000)=>{const t=Date.now();while(!window.adena&&Date.now()-t<ms)await new Promise(r=>setTimeout(r,150));return window.adena};
+$('conn').onclick=async()=>{const btn=$('conn');try{btn.textContent='Connecting…';
+ if(location.protocol==='file:')toast('Opened from file://. If Adena does not respond, run: python3 -m http.server 8080 and open http://localhost:8080','err');
+ const w=await waitAdena();if(!w)throw Error('Adena not detected. Install it, unlock it, allow it on this site, then reload.');
+ let r=await w.AddEstablish('MwambaEscrow');
+ if(r&&r.status==='failure'&&!/already/i.test((r.type||'')+(r.message||'')))throw Error(r.message||r.type||'Connection was rejected in Adena');
+ r=await w.GetAccount();if(!r||r.status==='failure'||!r.data?.address)throw Error((r&&r.message)||'Unlock Adena and select an account');
+ S.me=r.data.address;btn.textContent=S.me.slice(0,6)+'…'+S.me.slice(-4);
+ try{const nw=await w.GetNetwork();const id=nw?.data?.chainId;if(id&&id!==S.chain){toast(`Adena is on ${id}; switching to ${S.chain}…`);await w.SwitchNetwork(S.chain)}}catch(e){}
+ toast('Wallet connected: '+S.me.slice(0,10)+'…','ok')}catch(e){btn.textContent='Connect Adena';toast(e.message||String(e),'err')}};
+['rpc','chain','ns'].forEach(k=>{const e=$('s-'+k);e.value=S[k];e.oninput=()=>S[k]=e.value.trim()});
+show('escrow');
+</script></body></html>
