@@ -1,65 +1,93 @@
-# MwambaEscrow: escrow, dispute resolution and community savings on Gno.land
+# Mwamba Escrow
 
-Mwamba is Swahili for "rock". Money held by MwambaEscrow only moves along paths the code allows.
+Mwamba is Swahili for “rock.” Mwamba Escrow is a Gno.land application for milestone-based freelance payments, dispute resolution, and community savings. Funds move only through the transitions allowed by the on-chain code.
 
-## Problem
-Freelancers get stiffed after delivering; clients pay upfront and get nothing. Savings groups (chamas) run on WhatsApp and trust. Both need money that moves only by rule, plus an honest tiebreaker.
+## What’s included
 
-## Architecture
-| Package | Role |
-|---|---|
-| `p/mwamba/escrowcore` | Pure logic: milestone state machine, quorum/tally, split maths, accounting ledger (reused by vault **and** chama) |
-| `r/mwamba/vault` | Custody: agreements, per-milestone lifecycle, release, refund, audit trail |
-| `r/mwamba/arbiter` | Staked arbitrator pool, panel selection, voting, finalisation; only realm allowed to resolve vault disputes (`cur.Previous().PkgPath()` check) |
-| `r/mwamba/chama` | Goal-based group savings with vote-gated withdrawals |
-| `r/mwamba/market` | Freelance marketplace that integrates the vault with zero custody: verifies agreement on-chain, awards reputation only from vault state |
-| `frontend/index.html` | Adena wallet dashboard + live `Render()` reader |
+- **Escrow** — milestone agreements, funding, submissions, approval, release, refund, and an audit trail.
+- **Dispute resolution** — a staked arbitrator pool, selected panels, voting, deadlines, and finalisation.
+- **Chama** — group contributions and withdrawals that require a member vote.
+- **Market** — job listings and proposals that link completed work to escrow state.
+- **Advisor** — an optional AI summary of an agreement and dispute. Its recommendation is advisory; arbitrators make the on-chain decision.
+- **MCP server** — read-only chain queries and unsigned transaction preparation for MCP clients.
 
-## What makes it different
-1. **Per-milestone lifecycle**: a dispute on milestone 2 never freezes milestone 3.
-2. **Silent-party protection both ways**: `AutoRelease` after a 7-day review window protects freelancers; `TimeoutRefund` protects buyers (only never-submitted milestones).
-3. **Arbitration with a threat model**: staked pool (sybil cost), parties excluded from their own panel, parties cannot pick arbitrators, one vote each, deadline, strikes for non-voters, 50/50 fallback if no quorum.
-4. **Real composability**: `market` consumes the vault via `Summary`/`AllReleased`; any realm can do the same.
-5. **Provable solvency**: `Ledger` enforces `Deposited = Released + Refunded + Fees + Held` on every mutation; `vault.SolvencyOK()` compares it to the realm's actual balance.
-6. **State-first payouts**: state flips before coins move, so no double release/refund.
+## How escrow works
 
-## Milestone lifecycle
-`Created → Funded → InProgress → Submitted → Approved → Released`
-`Submitted → Disputed → Resolved → Released | Refunded | PartiallyReleased`; also `Cancelled`, `Refunded` (timeout).
+Milestones progress through `Created → Funded → InProgress → Submitted → Approved → Released`. A submitted milestone can instead be disputed and resolved as released, refunded, or partially released. Each milestone has its own state, so a dispute does not freeze unrelated milestones.
 
-## Demo script (testnet)
-1. 3 wallets register as arbitrators (`arbiter.RegisterArbitrator`, 1 GNOT each) plus buyer and freelancer wallets.
-2. Market: freelancer `SetProfile` → client `PostJob` → freelancer `Propose` → client `Award`.
-3. Client `vault.CreateAgreement(..., ref="market:1")` → `Fund` → market `LinkEscrow`.
-4. Freelancer `StartMilestone` → `SubmitMilestone`. Buyer approves milestone 0 (happy path). On milestone 1 the buyer rejects by `arbiter.OpenDispute`.
-5. Arbitrators `Vote`; anyone `Finalize`; vault pays out. `market.Complete` after all milestones settle.
-6. Show `vault` Render: audit trail with tx references; call `SolvencyOK()`.
+`AutoRelease` lets a freelancer receive payment after the review window. `TimeoutRefund` lets a buyer reclaim funds for milestones that were never submitted. The ledger tracks deposits, releases, refunds, fees, and held funds; the vault also exposes `SolvencyOK()` to compare ledger totals with its realm balance.
 
-## Deploy
+## Project layout
+
+| Path | Purpose |
+| --- | --- |
+| `p/escrowcore/` | Shared milestone state machine, arbitration tally, split calculations, and accounting ledger |
+| `r/vault/` | Escrow agreements, milestone actions, payouts, audit records, and solvency checks |
+| `r/arbiter/` | Arbitrator registration, panel selection, voting, and dispute finalisation |
+| `r/chama/` | Group membership, contributions, proposals, votes, and withdrawals |
+| `r/market/` | Profiles, job listings, proposals, escrow links, and completion checks |
+| `frontend/` | Three.js dashboard and Adena wallet interface |
+| `mcp/` | MCP server for live realm reads and unsigned transaction payloads |
+| `assets/screenshots/` | Screenshots embedded below |
+
+## Screenshots
+
+These are all four screenshots currently included in `assets/screenshots/`. Their captions reflect the tab shown in each image.
+
+### Escrow
+
+![Mwamba Escrow screen](assets/screenshots/escrow.png)
+
+### Dispute
+
+![Mwamba Dispute screen](assets/screenshots/dispute.png)
+
+### Chama
+
+![Mwamba Chama screen](assets/screenshots/chama.png)
+
+### Advisor
+
+![Mwamba Advisor screen](assets/screenshots/advisor.png)
+
+## Run the frontend
+
+From the project directory, run:
+
+```sh
+sh serve.sh
 ```
-gnokey maketx addpkg -pkgdir p/escrowcore -pkgpath gno.land/p/mwamba/escrowcore ...
-# order: escrowcore, vault, arbiter, chama, market
+
+Then open [http://localhost:8080](http://localhost:8080). The included script serves `frontend/` using Python’s built-in HTTP server. Use a local HTTP server because Adena may not connect reliably to pages opened with `file://`.
+
+In Adena, unlock the wallet, select an account, and choose the same network as the dashboard’s Chain ID. The default settings are the `test12` testnet, its public RPC endpoint, and the `mwamba` namespace. The realm paths are `gno.land/r/<namespace>/<realm>`; update the dashboard settings if you deploy to a different namespace or network.
+
+## MCP server
+
+The MCP server defaults to the same `test12` RPC and `mwamba` namespace. To configure or run it:
+
+```sh
+cd mcp
+npm install
+npm start
 ```
-Test the core: `gno test ./p/escrowcore -v`.
 
-## Threat model (honest)
-- Panel selection uses chain height + ids as seed: not unpredictable against a validator-level adversary; a commit-reveal seed is the next step.
-- Stake deters sybils but there is no slashing yet; strikes only bar repeat no-shows.
-- Votes are not secret; later voters can see earlier ones (herding). Commit-reveal voting is a listed upgrade.
-- Fees are modelled in the ledger but set to 0.
-- Native GNOT only; no token integrations by design.
+Optional environment variables are `GNO_RPC`, `GNO_CHAIN_ID`, and `GNO_NS`. The server exposes `read_realm`, `get_agreement`, `check_solvency`, and `prepare_transaction`, plus the `review_dispute` prompt. `prepare_transaction` returns a command and Adena payload for review; it does not sign or submit transactions and does not handle private keys.
 
-## Status
-Written against the current `chain`, `chain/banker`, `chain/runtime/unsafe` and `cur realm` APIs. **Not compiled or run by me**: the sandbox has no Gno toolchain. Chain-specific calls are isolated in each realm's `bank.gno`; expect small import-path fixes on first `gno test`/`addpkg`.
+## Tests and deployment
 
-## AI and MCP integration
-- **MCP server (`mcp/`)**: `cd mcp && npm i && node server.mjs`. Tools: `read_realm`, `get_agreement`, `check_solvency`, `prepare_transaction` (returns gnokey/Adena payloads, never signs); prompt: `review_dispute`. Env: `GNO_RPC`, `GNO_CHAIN_ID`, `GNO_NS`.
-  Claude Desktop config: `{"mcpServers":{"mwamba":{"command":"node","args":["/path/to/mwamba/mcp/server.mjs"]}}}`
-- **AI dispute advisor** (frontend tab): Claude reads the live agreement from chain and recommends Release/Refund/Split. Advisory only; arbitrators still vote on-chain.
-- **3D frontend**: three.js scene where milestone slabs change colour and slide away on release/refund; each tab morphs the scene (escrow stack, arbitrator pillars, chama ring, market tiles).
+The shared escrow logic has tests in `p/escrowcore/escrowcore_test.gno`. Run them with:
 
-## Run the frontend (needed for Adena)
-`./serve.sh` then open `http://localhost:8080`. Adena does not reliably attach to `file://` pages. In Adena: unlock, select an account, switch to the same network as the Chain ID in "Network settings". Realm paths are `gno.land/r/<namespace>/...`; if you deploy under a different namespace, change the Namespace field and the `gno.land/r/mwamba/...` imports and `ArbiterPath` in the Gno code.
-# -mwamba git init git add . git commit -m first commit git branch -M main git remote add origin https://github.com/danielmuthama23/-mwamba.git git push -u origin main
-# -mwamba git init git add . git commit -m first commit git branch -M main git remote add origin https://github.com/danielmuthama23/-mwamba.git git push -u origin main
-# -mwamba
+```sh
+gno test ./p/escrowcore -v
+```
+
+Deploy the packages in dependency order: `escrowcore`, `vault`, `arbiter`, `chama`, then `market`. The shared package path is `gno.land/p/mwamba/escrowcore`; realm paths use `gno.land/r/mwamba/<realm>`. Use your chain’s `gnokey maketx addpkg` workflow and the matching chain ID and RPC endpoint when deploying.
+
+## Security notes
+
+- Arbitrators are staked, and the parties to a dispute are excluded from its panel. The current panel seed uses chain height and IDs, so it is not unpredictable against a validator-level adversary.
+- Votes are public while a dispute is open. Later voters can see earlier votes, which can influence decisions.
+- Non-voting arbitrators receive strikes, but the current implementation does not slash stake.
+- The ledger supports fees, but the configured fee rate is zero. The contracts use native GNOT.
+- The AI advisor provides analysis only. It does not vote or resolve disputes.
